@@ -1,0 +1,8 @@
+# Formatting and linting settings for ruff (https://docs.astral.sh/ruff/)
+#   ruff format .   tidies layout
+#   ruff check .    finds unused imports and other mistakes
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.format]
+quote-style = "preserve"

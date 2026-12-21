@@ -1,24 +1,53 @@
 """
-Backtest: compare Poisson model vs old weighted model.
-For each played round, fits on all prior rounds, predicts current round, scores vs actuals.
+Backtest: compare the Poisson model with the old weighted model.
+
+For each played round, fit both models on all earlier rounds, predict that
+round's games, and score the predictions against the real results:
+result accuracy (home win / draw / away win) and mean absolute error in goals.
+The Poisson model is tried at several time-decay values to find the best one.
+
 Run with: python3 backtest.py
 """
+
+# Third-party
 import pandas as pd
-import numpy as np
+
+# This project
 from data import (
-    load_data, get_leagues, filter_league, make_long, make_summary,
-    make_form, get_carry_over_stats, fit_poisson_model,
-    predict_score_poisson, predict_score,
+    load_data,
+    get_leagues,
+    filter_league,
+    make_long,
+    make_summary,
+    make_form,
+    get_carry_over_stats,
+    fit_poisson_model,
+    predict_score_poisson,
+    predict_score,
 )
 
+
 def result_label(hg, ag):
-    if hg > ag: return 'H'
-    if ag > hg: return 'A'
+    """'H' for a home win, 'A' for an away win, 'D' for a draw."""
+    if hg > ag:
+        return 'H'
+    if ag > hg:
+        return 'A'
     return 'D'
 
+
+# Time-decay values to compare (0 = every past game weighted equally)
 DECAY_VALUES = [0.0, 0.05, 0.1, 0.15, 0.2, 0.3]
 
+
 def run_backtest(df_raw, min_prior_rounds=4):
+    """
+    Predict every round from the rounds before it, for every league.
+
+    Rounds are only tested once at least min_prior_rounds earlier rounds
+    exist to fit on. Returns one row per game with the actual score and each
+    model's predicted score and result.
+    """
     records = []
 
     for league in get_leagues(df_raw):
@@ -101,19 +130,20 @@ def run_backtest(df_raw, min_prior_rounds=4):
 
 
 def score_model(df, hg_col, ag_col, result_col):
+    """Accuracy and goal errors for one model's prediction columns."""
     valid = df.dropna(subset=[hg_col, ag_col, result_col])
     if valid.empty:
         return {}
     correct = (valid[result_col] == valid['actual_result']).mean()
-    mae_hg  = (valid[hg_col] - valid['actual_hg']).abs().mean()
-    mae_ag  = (valid[ag_col] - valid['actual_ag']).abs().mean()
-    mae_gd  = ((valid[hg_col] - valid[ag_col]) - (valid['actual_hg'] - valid['actual_ag'])).abs().mean()
+    mae_hg = (valid[hg_col] - valid['actual_hg']).abs().mean()
+    mae_ag = (valid[ag_col] - valid['actual_ag']).abs().mean()
+    mae_gd = ((valid[hg_col] - valid[ag_col]) - (valid['actual_hg'] - valid['actual_ag'])).abs().mean()
     return {
         'n': len(valid),
         'result_accuracy': round(correct * 100, 1),
-        'mae_home_goals':  round(mae_hg, 3),
-        'mae_away_goals':  round(mae_ag, 3),
-        'mae_goal_diff':   round(mae_gd, 3),
+        'mae_home_goals': round(mae_hg, 3),
+        'mae_away_goals': round(mae_ag, 3),
+        'mae_goal_diff': round(mae_gd, 3),
     }
 
 
@@ -138,10 +168,14 @@ if __name__ == '__main__':
             s = score_model(results, f'p{d}_hg', f'p{d}_ag', f'p{d}_result')
             all_scores[f'Poisson d={d}'] = s
             label = f'Poisson d={d}'
-            print(f"{label:<18} {s['n']:>6} {str(s['result_accuracy'])+'%':>12} {s['mae_home_goals']:>10} {s['mae_away_goals']:>10} {s['mae_goal_diff']:>10}")
+            print(
+                f"{label:<18} {s['n']:>6} {str(s['result_accuracy']) + '%':>12} {s['mae_home_goals']:>10} {s['mae_away_goals']:>10} {s['mae_goal_diff']:>10}"
+            )
 
         old_s = score_model(results, 'old_hg', 'old_ag', 'old_result')
-        print(f"{'Old model':<18} {old_s['n']:>6} {str(old_s['result_accuracy'])+'%':>12} {old_s['mae_home_goals']:>10} {old_s['mae_away_goals']:>10} {old_s['mae_goal_diff']:>10}")
+        print(
+            f"{'Old model':<18} {old_s['n']:>6} {str(old_s['result_accuracy']) + '%':>12} {old_s['mae_home_goals']:>10} {old_s['mae_away_goals']:>10} {old_s['mae_goal_diff']:>10}"
+        )
 
         best_decay = max(DECAY_VALUES, key=lambda d: all_scores[f'Poisson d={d}'].get('result_accuracy', 0))
         print(f"\nBest decay value by result accuracy: {best_decay}")

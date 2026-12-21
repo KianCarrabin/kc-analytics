@@ -1,33 +1,36 @@
-import streamlit as st
+"""
+Club View: how each club is doing across all of its teams.
+
+Leaderboard ranks clubs by the average points per game of their teams.
+Club drill-down shows every team a club has, with position, record and form.
+"""
+
+# Third-party
 import pandas as pd
 import plotly.express as px
-import os
-import base64
-import re
-from data import load_data, get_clubs, filter_league, get_leagues, make_long, make_summary, get_carry_over_stats, get_club_logo_path
+import streamlit as st
+
+# This project
+from data import filter_league, get_carry_over_stats, get_clubs, get_leagues, make_long, make_summary
+from utils import load_cached_data, logo_data_uri
+
+
+# ── Page setup ───────────────────────────────────────────────────────────────
 
 st.set_page_config(page_title='Club View', layout='wide')
-
-@st.cache_data
-def load_cached_data():
-    return load_data()
 
 df_raw = load_cached_data()
 
 clubs = get_clubs(df_raw)
 leagues = get_leagues(df_raw)
 
-def get_logo(club):
-    path = get_club_logo_path(club)
-    if path:
-        with open(path, 'rb') as f:
-            data = base64.b64encode(f.read()).decode('utf-8')
-        return f'data:image/png;base64,{data}'
-    return None
 
-# build club summary across all divisions
+# ── Club summary across all divisions ────────────────────────────────────────
+
+
 @st.cache_data
 def build_club_leaderboard(df_raw):
+    """One row per team in every division, tagged with its club, for the leaderboard."""
     rows = []
     for league in get_leagues(df_raw):
         try:
@@ -38,48 +41,57 @@ def build_club_leaderboard(df_raw):
             for _, row in summary.iterrows():
                 # extract club code — first word only
                 club = row['Team'].split()[0].split('-')[0]
-                rows.append({
-                    'Club': club,
-                    'Team': row['Team'],
-                    'Division': league,
-                    'PPG': row['PPG'],
-                    'W': int(row['W']),
-                    'GF': int(row['GF']),
-                    'Pts': int(row['Pts']),
-                    'P': int(row['P']),
-                })
-        except:
-            pass
+                rows.append(
+                    {
+                        'Club': club,
+                        'Team': row['Team'],
+                        'Division': league,
+                        'PPG': row['PPG'],
+                        'W': int(row['W']),
+                        'GF': int(row['GF']),
+                        'Pts': int(row['Pts']),
+                        'P': int(row['P']),
+                    }
+                )
+        except Exception:
+            pass  # skip a league that can't be processed rather than break the page
     return pd.DataFrame(rows)
+
+
 all_teams_df = build_club_leaderboard(df_raw)
 
-club_agg = all_teams_df.groupby('Club').agg(
-    Teams=('Division', 'count'),
-    AvgPPG=('PPG', 'mean'),
-    TotalWins=('W', 'sum'),
-    TotalGF=('GF', 'sum'),
-    TotalPts=('Pts', 'sum'),
-).reset_index().sort_values('AvgPPG', ascending=False).reset_index(drop=True)
+club_agg = (
+    all_teams_df.groupby('Club')
+    .agg(
+        Teams=('Division', 'count'),
+        AvgPPG=('PPG', 'mean'),
+        TotalWins=('W', 'sum'),
+        TotalGF=('GF', 'sum'),
+        TotalPts=('Pts', 'sum'),
+    )
+    .reset_index()
+    .sort_values('AvgPPG', ascending=False)
+    .reset_index(drop=True)
+)
 
 club_agg['AvgPPG'] = club_agg['AvgPPG'].round(2)
 club_agg.index += 1
+
+
+# ── Views ────────────────────────────────────────────────────────────────────
 
 view = st.sidebar.radio('View', ['Leaderboard', 'Club drill-down'])
 
 if view == 'Leaderboard':
     st.title('Club leaderboard')
-    
+
     show_all = st.toggle('Show all clubs', value=False)
     display_df = club_agg if show_all else club_agg.head(10)
-    
-    import base64
 
     def get_logo_html(club):
-        path = get_club_logo_path(club)
-        if path:
-            with open(path, 'rb') as f:
-                data = base64.b64encode(f.read()).decode('utf-8')
-            return f'<img src="data:image/png;base64,{data}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;margin-right:6px;vertical-align:middle;">'
+        logo = logo_data_uri(club)
+        if logo:
+            return f'<img src="{logo}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;margin-right:6px;vertical-align:middle;">'
         return ''
 
     rows_html = ''
@@ -115,22 +127,28 @@ if view == 'Leaderboard':
     """
 
     height = 80 + len(display_df) * 68
-    st.iframe(f"""
+    st.iframe(
+        f"""
     <html>
     <body style="background:transparent;margin:0;padding:0;font-family:sans-serif;color:#e0e0e0;">
     {table_html}
     </body>
     </html>
-    """, height=height)
+    """,
+        height=height,
+    )
 
 elif view == 'Club drill-down':
     selected_club = st.sidebar.selectbox('Select club', clubs)
 
-    logo = get_logo(selected_club)
+    logo = logo_data_uri(selected_club)
     col1, col2 = st.columns([1, 8])
     with col1:
         if logo:
-            st.markdown(f'<img src="{logo}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;">', unsafe_allow_html=True)
+            st.markdown(
+                f'<img src="{logo}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;">',
+                unsafe_allow_html=True,
+            )
     with col2:
         st.title(selected_club)
 
@@ -166,28 +184,34 @@ elif view == 'Club drill-down':
             team_form = form_data[form_data['Team'] == t].sort_values('Round')
             squares = ''
             for _, g in team_form.iterrows():
-                if g['Result'] == 'W': squares += '🟢'
-                elif g['Result'] == 'D': squares += '🟡'
-                elif g['Result'] == 'L': squares += '🔴'
-                elif g['Result'] == 'BYE': squares += '⬜'
+                if g['Result'] == 'W':
+                    squares += '🟢'
+                elif g['Result'] == 'D':
+                    squares += '🟡'
+                elif g['Result'] == 'L':
+                    squares += '🔴'
+                elif g['Result'] == 'BYE':
+                    squares += '⬜'
 
-            rows.append({
-                'Team': t,
-                'Division': league,
-                'Pos': f'{pos}/{n_teams}',
-                'P': int(row['P']),
-                'W': int(row['W']),
-                'D': int(row['D']),
-                'L': int(row['L']),
-                'GF': int(row['GF']),
-                'GA': int(row['GA']),
-                'GD': int(row['GD']),
-                'Pts': int(row['Pts']),
-                'PPG': round(row['PPG'], 2),
-                'Form': squares,
-            })
-        except:
-            pass
+            rows.append(
+                {
+                    'Team': t,
+                    'Division': league,
+                    'Pos': f'{pos}/{n_teams}',
+                    'P': int(row['P']),
+                    'W': int(row['W']),
+                    'D': int(row['D']),
+                    'L': int(row['L']),
+                    'GF': int(row['GF']),
+                    'GA': int(row['GA']),
+                    'GD': int(row['GD']),
+                    'Pts': int(row['Pts']),
+                    'PPG': round(row['PPG'], 2),
+                    'Form': squares,
+                }
+            )
+        except Exception:
+            pass  # skip a team whose league can't be processed
 
     if not rows:
         st.info(f'No results found for {selected_club}.')
@@ -196,15 +220,11 @@ elif view == 'Club drill-down':
     club_df = pd.DataFrame(rows).sort_values(['Division', 'Team']).reset_index(drop=True)
 
     # unambiguous label for every row — always Team (Division)
-    club_df['Label'] = club_df.apply(
-        lambda row: f"{row['Team']} ({row['Division']})", axis=1
-    )
+    club_df['Label'] = club_df.apply(lambda row: f"{row['Team']} ({row['Division']})", axis=1)
 
     # exclude combined divisions (e.g. W21AB, W40AB) whose team names embed a
     # division token, making labels like "EEAG W21A (W21AB)" misleading
-    club_df_clean = club_df[
-        ~club_df['Division'].str.match(r'.*[A-Z]{2}$', na=False)
-    ].copy()
+    club_df_clean = club_df[~club_df['Division'].str.match(r'.*[A-Z]{2}$', na=False)].copy()
 
     # metrics
     best_df = club_df_clean if not club_df_clean.empty else club_df
@@ -224,7 +244,7 @@ elif view == 'Club drill-down':
     st.dataframe(
         club_df[['Label', 'Pos', 'P', 'W', 'D', 'L', 'GF', 'GA', 'GD', 'Pts', 'PPG', 'Form']],
         hide_index=True,
-        width='stretch'
+        width='stretch',
     )
 
     # PPG chart — Label is always unique so every team gets its own bar
